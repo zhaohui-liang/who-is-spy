@@ -1,2 +1,2 @@
 # who-is-spy
-A party gam
+A party game
