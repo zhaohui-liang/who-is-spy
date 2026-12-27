@@ -262,20 +262,146 @@ let c=defaults(),g=null,sound=true,recent=[],revealed=false,selected=null,draft,
 try{const old=JSON.parse(sessionStorage.getItem('spy-game-1'));if(old)({c,g,sound,recent}=old)}catch{}
 c.mode??='全部';
 function save(){try{sessionStorage.setItem('spy-game-1',JSON.stringify({c,g,sound,recent}))}catch{}}
-function beep(f=480,d=.06){
- if(!sound)return;
- try{
- ctx??=new (window.AudioContext||window.webkitAudioContext)();
- if(ctx.state==='suspended')ctx.resume();
- const o=ctx.createOscillator(),a=ctx.createGain(),t=ctx.currentTime;
- o.type='sine';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*1.35,t+d);
- a.gain.setValueAtTime(.07,t);a.gain.exponentialRampToValueAtTime(.001,t+d);
- o.connect(a);a.connect(ctx.destination);o.start();o.stop(t+d);
- }catch{}
+// Keep preferences separate from the hidden game state.
+const mix={fx:sound,music:false,fxLevel:80,musicLevel:38};
+try{
+ const prefs=JSON.parse(localStorage.getItem('spy-mix-1'));
+ for(const k of Object.keys(mix)){
+  if(typeof prefs?.[k]===typeof mix[k])mix[k]=typeof mix[k]==='boolean'?prefs[k]:Math.min(100,Math.max(0,prefs[k]));
+ }
+}catch{}
+let fxBus,musicBus,loop,clipBank,theme;
+const loading=new Map();
+let audioError='';
+const clips={flip:[0,.48],civil:[.5,1.49],spy:[2,1.49],blank:[3.5,2.3]};
+function audioNote(message){
+ audioError=message;
+ const field=$('#soundMessage');
+ if(field)field.textContent=message;
 }
+function loadAudio(file){
+ if(!loading.has(file)){
+  loading.set(file,fetch('./'+file).then(response=>{
+   if(!response.ok)throw Error(file);
+   return response.arrayBuffer();
+  }).then(bytes=>ctx.decodeAudioData(bytes)).catch(()=>{
+   audioNote('声音文件加载失败，请刷新重试。');
+   return null;
+  }));
+ }
+ return loading.get(file);
+}
+function levelsForPhase(){
+ if(!ctx)return;
+ const now=ctx.currentTime;
+ fxBus.gain.setTargetAtTime(mix.fx?mix.fxLevel/100:0,now,.008);
+ const factor=g?.phase==='talk' ? .24 : g?.phase==='end' ? .12 : .60;
+ musicBus.gain.setTargetAtTime(mix.music?mix.musicLevel/100*factor:0,now,.08);
+}
+function startLoop(){
+ if(!mix.music||!theme||loop||document.hidden)return;
+ loop=ctx.createBufferSource();
+ loop.buffer=theme;
+ loop.loop=true;
+ loop.connect(musicBus);
+ loop.start();
+}
+function activate(){
+ try{
+  if(!ctx){
+   ctx=new (window.AudioContext||window.webkitAudioContext)();
+   fxBus=ctx.createGain();musicBus=ctx.createGain();
+   fxBus.connect(ctx.destination);musicBus.connect(ctx.destination);
+   levelsForPhase();
+   loadAudio('cues.mp3').then(buffer=>{clipBank=buffer});
+  }
+  if(ctx.state!=='running')ctx.resume().catch(()=>audioNote('请检查浏览器的声音权限。'));
+  if(mix.music&&!theme)loadAudio('lounge.mp3').then(buffer=>{theme=buffer;startLoop()});
+  else startLoop();
+ }catch{audioNote('此浏览器暂时无法播放声音。')}
+}
+// A restored round may be waiting for a browser gesture to enable audio.
+document.addEventListener('click',()=>{if(!ctx)activate()},{once:true,capture:true});
+function silence(){if(ctx)ctx.suspend().catch(()=>{})}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)silence();else if(ctx)activate()});
+window.addEventListener('pagehide',silence);
+window.addEventListener('pageshow',()=>{if(ctx&&!document.hidden)activate()});
+// Short interface sounds use the same Web Audio clock as the recorded cues.
+function cue(name){
+ if(!mix.fx||!ctx||document.hidden||!mix.fxLevel)return;
+ try{
+ const now=ctx.currentTime+.004;
+ if(clipBank&&clips[name]){
+  const src=ctx.createBufferSource();
+  src.buffer=clipBank;src.connect(fxBus);
+  src.start(now,...clips[name]);return;
+ }
+ function pulse(hz,end,duration,volume,delay=0,type='sine'){
+  const o=ctx.createOscillator(),gain=ctx.createGain(),t=now+delay;
+  o.type=type;o.frequency.setValueAtTime(hz,t);o.frequency.exponentialRampToValueAtTime(end,t+duration);
+  gain.gain.setValueAtTime(0,t);
+  gain.gain.linearRampToValueAtTime(volume,t+.007);
+  gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+  o.connect(gain);gain.connect(fxBus);o.start(t);o.stop(t+duration+.01);
+ }
+ const heart=(t,level)=>{pulse(176,60,.26,level,t,'triangle');pulse(134,70,.20,level*.78,t+.16,'triangle')};
+ switch(name){
+  case 'heart':heart(0,.43);break;
+  case 'alarm':pulse(880,880,.52,.24);pulse(1320,1320,.36,.11);pulse(740,740,.78,.24,.24);break;
+  case 'flip':pulse(450,1200,.15,.19,0,'triangle');pulse(330,150,.17,.24,.10);break;
+  case 'cover':pulse(420,125,.21,.29,0,'triangle');break;
+  case 'start':pulse(425,660,.24,.21);pulse(680,950,.32,.22,.11);break;
+  case 'turn':pulse(620,810,.23,.16);break;
+  case 'vote':heart(0,.43);heart(.39,.48);pulse(220,150,.83,.15,0,'triangle');break;
+  case 'stamp':pulse(570,250,.11,.29,0,'triangle');pulse(320,95,.18,.22,.06);break;
+  case 'tie':pulse(540,640,.24,.18);pulse(540,640,.24,.18,.18);break;
+  case 'out':pulse(390,105,.68,.30,0,'triangle');pulse(208,64,.52,.35,.14);break;
+  case 'spy':case 'blank':case 'civil':pulse(410,1000,.58,.25);break;
+  default:pulse(520,760,.127,.18);break;
+ }
+ }catch{} // A failed audio device must never block a turn.
+}
+function storeMix(){
+ try{localStorage.setItem('spy-mix-1',JSON.stringify(mix))}catch{}
+ sound=mix.fx;save();levelsForPhase();navbar();
+}
+function showMix(){
+ const channel=(id,title,graphic)=>`<div class="channel ${id}">
+  <div class="between"><h3>${graphic}${title}</h3>
+  ${button('toggle'+id,'','switch',`role="switch" aria-label="${title}" aria-checked="${mix[id]}"`)}</div>
+  <div class="between"><input aria-label="${title}音量" type="range" data-channel="${id}" min="0" max="100" value="${mix[id+'Level']}"><output>${mix[id+'Level']}%</output></div>
+ </div>`;
+ popup('声音设置',`<div class="mix">
+  ${channel('fx','游戏音效',icon('sound'))}
+  ${channel('music','背景音乐','<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5L21 2v14a4 3 0 1 1-3-3V8l-7 1.6V18a4 3 0 1 1-3-3Z"/></svg>')}
+  <small>发言时，背景音乐会自动调低。最后 5 秒有心跳提示。</small>
+  <p id="soundMessage" role="status">${esc(audioError)}</p>
+  ${secondary('audition',icon('play',17)+'试听翻牌声')}
+  ${primary('close','完成')}</div>`);
+ $('#modal [data-do="audition"]').disabled=!mix.fx||!mix.fxLevel;
+}
+function updateChannel(id,on){
+ mix[id]=on;
+ if(on&&!mix[id+'Level'])mix[id+'Level']=id==='fx'?80:38;
+ const btn=modal.querySelector('[data-do="toggle'+id+'"]');
+ btn.setAttribute('aria-checked',on);
+ const field=modal.querySelector('[data-channel="'+id+'"]');
+ field.value=mix[id+'Level'];field.nextElementSibling.textContent=field.value+'%';
+ modal.querySelector('[data-do="audition"]').disabled=!mix.fx||!mix.fxLevel;
+ storeMix();
+ if(id==='music'&&!on&&loop){loop.stop();loop=null}
+ if(on)activate();
+}
+modal.addEventListener('input',e=>{
+ const id=e.target.dataset.channel;
+ if(!id)return;
+ mix[id+'Level']=Number(e.target.value);
+ updateChannel(id,mix[id+'Level']>0);
+});
+modal.addEventListener('change',e=>{if(e.target.dataset.channel==='fx')cue('flip')});
 function toast(s){const el=$('#toast');el.textContent=s;el.style.display='block';clearTimeout(msg);msg=setTimeout(()=>el.style.display='none',2600)}
 function navbar(){
- $('#tools').innerHTML=(g?tool('exit','exit','返回设置',true):tool('rules','book','玩法说明',true))+'<div class="group">'+(g?tool('rules','book','玩法说明'):'')+tool('sound',sound?'sound':'mute',sound?'关闭音效':'开启音效')+(document.fullscreenEnabled?tool('fullscreen',document.fullscreenElement?'shrink':'expand',document.fullscreenElement?'退出全屏':'全屏显示'):'')+'</div>';
+ $('#tools').innerHTML=(g?tool('exit','exit','返回设置',true):tool('rules','book','玩法说明',true))+'<div class="group">'+(g?tool('rules','book','玩法说明'):'')+tool('sound',mix.fx||mix.music?'sound':'mute','声音设置')+(document.fullscreenEnabled?tool('fullscreen',document.fullscreenElement?'shrink':'expand',document.fullscreenElement?'退出全屏':'全屏显示'):'')+'</div>';
 }
 document.addEventListener('fullscreenchange',navbar);
 function setting(key,title){
@@ -301,7 +427,7 @@ function rules(){
  <div class="line">${pic('spy')}卧底 · ${c.spy} 人</div><p>拿到相近的另一个词。卧底占存活人数的一半或更多，或任一卧底猜中平民词，卧底阵营获胜。</p>
  <div class="line">${pic('blank')}白板 · ${c.blank} 人</div><p>没有词，靠其他人的描述推理。被投出时可猜一次平民词。最后一名卧底出局时，仍在场的白板按座号依次猜一次。先猜中者独赢，猜错即出局。</p>
  <h3>1. 传手机看词</h3><p>只有白板知道自己的身份。其他人只看到词语，看完请先盖牌再传给下一位。</p>
- <h3>2. 轮流描述</h3><p>首轮从随机一位有词的玩家开始，按座号轮流描述。不能直接说出词语，也不能重复别人的描述。可选用倒计时。</p>
+ <h3>2. 轮流描述</h3><p>首轮从随机一位有词的玩家开始，按座号轮流描述。不能直接说出词语，也不能重复别人的描述。每位玩家自动计时 60 秒，可暂停或重置。时间到后手动切换下一位。</p>
  <h3>3. 匿名投票</h3><p>每人一票，可以弃票，不能投自己。最高票出局并公开身份。平票时由并列者发言，其他人复投。若全员并列则全员复投。再平票或全员弃票，本轮无人出局。</p>
  <h3>4. 挑战猜词</h3><p>普通投票和加赛时，轮到你投票且还没交票，就可以用一次猜词机会代替投票。输入完整的平民词。卧底猜中，全体卧底立即获胜。卧底猜错，或平民提交任何答案，挑战者立即出局，本次投票作废，本轮结束。白板只按白板规则猜词。</p></div>`+actions(primary('close','知道了')));
 }
@@ -366,7 +492,7 @@ function talk(){
  `<p>${g.tie?'请为自己辩解':'现在请这位玩家发言'}</p><h1>${full(id)}</h1>
  <div class="players">${g.order.map((it,i)=>`<span class="chip ${i===g.turn?'now':i<g.turn?'past':''}">${tag(it)}</span>`).join('')}</div>
  <p>描述你的词，不要直接说出词语。</p>
- <div class="timer">${icon('clock',21)}<b id="seconds">01:00</b>${button('timer','开始计时','','id="timebtn"')}${button('reset','重置')}</div>`+
+ <div class="timer">${icon('clock',21)}<b role="timer" id="seconds">01:00</b>${button('timer','暂停','','id="timebtn"')}${button('reset','重置')}<span class="bar" aria-hidden="true"></span></div>`+
  actions(primary('next',g.turn===g.order.length-1?'发言完毕，进入投票':'下一位发言'),button('skip','大家都说完了，直接投票','link'));
 }
 function challengeDialog(){
@@ -435,24 +561,51 @@ const gDeckCustom=()=>c.deck==='自定义';
 function log(){
  popup('各轮记录',g.history.map(r=>`<h3>第 ${r.round} 轮${r.tie?' · 加赛':''}</h3>`+votes(r)).join('')+secondary('close','关闭'));
 }
+// Store an absolute deadline. Tab throttling and reloads cannot extend a turn.
 function stop(){clearInterval(timer);timer=null}
-function tick(){
+function paintClock(){
  const el=$('#seconds');
- if(!el)return stop();
+ if(!el)return;
+ const box=el.closest('.timer');
  el.textContent=seconds===60?'01:00':'00:'+String(seconds).padStart(2,'0');
- if(seconds===0){stop();beep(850,.32);el.style.color='#cc2442'}
- else el.style.color='';
- $('#timebtn').textContent=timer?'暂停':seconds===60?'开始计时':seconds?'继续':'再计时';
+ box.classList.toggle('urgent',seconds<=5);
+ box.classList.toggle('paused',!timer&&seconds>0);
+ box.querySelector('.bar').style.transform='scaleX('+seconds/60+')';
+ $('#timebtn').textContent=timer?'暂停':seconds?'继续':'时间到';
+ $('#timebtn').disabled=!seconds;
+}
+function tick(){
+ if(g?.phase!=='talk'||!g.clock?.until)return stop();
+ const left=Math.max(0,Math.ceil((g.clock.until-Date.now())/1000));
+ if(left===seconds&&left>0)return;
+ seconds=left;
+ if(!seconds){
+  stop();g.clock={left:0};save();cue('alarm');
+ }else if(seconds<=5)cue('heart');
+ paintClock();
+}
+function startClock(ms=60000){
+ stop();
+ g.clock={until:Date.now()+ms};
+ seconds=Math.ceil(ms/1000);
+ timer=setInterval(tick,120);
+ paintClock();save();
 }
 function toggleTimer(){
- if(timer)stop();
- else {
- if(!seconds)seconds=60;
- let until=Date.now()+seconds*1000;
- timer=setInterval(()=>{seconds=Math.max(0,Math.ceil((until-Date.now())/1000));tick()},200);
- }
- tick();
+ if(!timer){if(g.clock.left)startClock(g.clock.left);return}
+ const left=Math.max(0,g.clock.until-Date.now());
+ if(!left)return tick();
+ stop();g.clock={left};seconds=Math.ceil(left/1000);
+ paintClock();save();
 }
+function restoreClock(){
+ if(g?.phase!=='talk')return;
+ if(!g.clock)return startClock();
+ if(g.clock.until){
+  seconds=-1;timer=setInterval(tick,120);tick();
+ }else{seconds=Math.ceil(g.clock.left/1000);paintClock()}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&timer)tick()});
 function render(){
  save();navbar();
  app.className=g?'play':'';
@@ -463,8 +616,19 @@ function render(){
 function next(){
  $('#toast').style.display='none';
  stop();seconds=60;revealed=false;selected=null;
+ if(g)delete g.clock;
  if(modal.open)modal.close();
  render();window.scrollTo(0,0);
+ levelsForPhase();
+ if(g?.phase==='talk')startClock();
+ switch(g?.phase){
+  case 'talk':cue('turn');break;
+  case 'vote':cue(g.turn===0?'vote':'stamp');break;
+  case 'count':cue(g.last.out==null?'tie':'out');break;
+  case 'guess':cue('vote');break;
+  case 'miss':cue('out');break;
+  case 'end':cue(g.winner);break;
+ }
 }
 function start(){g=makeGame(c,recent);if(gDeckCustom())c.custom=['',''];next()}
 function hide(){
@@ -483,7 +647,11 @@ document.addEventListener('click',async e=>{
   if(now-dealClickAt<350)return;
   dealClickAt=now;
  }
- if(a!=='sound')beep(a==='start'||a==='again'?650:390);
+ activate();
+ if(a==='reveal')cue('flip');
+ else if(a==='cover')cue('cover');
+ else if(a==='start'||a==='again')cue('start');
+ else if(!['sound','togglefx','togglemusic','audition','begin','next','voting','cast','advance','submitGuess','passGuess','settle','commitChallenge'].includes(a))cue('tap');
  if(/^(n|spy|blank)[+-]$/.test(a)){
  const key=a.slice(0,-1),old=c.spy+c.blank;
  adjust(c,key,a.endsWith('+')?1:-1);save();home();
@@ -505,7 +673,10 @@ document.addEventListener('click',async e=>{
  }
  switch(a){
  case 'fullscreen':try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{toast('此浏览器暂不支持全屏')}break;
- case 'sound':sound=!sound;save();navbar();beep();break;
+ case 'sound':if(revealed&&g?.phase==='deal')hide();showMix();break;
+ case 'togglefx':updateChannel('fx',!mix.fx);cue('tap');break;
+ case 'togglemusic':updateChannel('music',!mix.music);break;
+ case 'audition':cue('flip');break;
  case 'rules':if(revealed)hide();rules();break;
  case 'names':names();break;
  case 'saveNames':modal.querySelectorAll('.names input').forEach((input,i)=>c.names[i]=input.value.trim());save();modal.close();break;
@@ -523,7 +694,7 @@ document.addEventListener('click',async e=>{
  case 'cover':if(++g.turn===c.n)g.phase='ready';next();break;
  case 'begin':speak(g);next();break;
  case 'timer':toggleTimer();break;
- case 'reset':stop();seconds=60;tick();break;
+ case 'reset':startClock();break;
  case 'next':if(++g.turn>=g.order.length)vote(g);next();break;
  case 'skip':popup('提前进入投票？','<p>确认所有人都发言完毕后，再开始匿名投票。</p>'+actions(primary('voting','开始投票'),secondary('close','继续发言')));break;
  case 'voting':vote(g);next();break;
@@ -547,6 +718,6 @@ document.addEventListener('click',async e=>{
  case 'home':g=null;if(gDeckCustom())c.deck='综合随机';next();break;
  }
 });
-render();
+render();restoreClock();
 
 })();

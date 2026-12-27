@@ -206,6 +206,30 @@ dialog:has(.picker) .dialoghead{margin-bottom:16px}
 .challengeBody input{margin-top:9px}
 @media(max-width:370px){.stakes{font-size:14px;padding:9px 8px}}
 
+/* Sound controls */
+.mix{display:grid;gap:18px}
+.channel{padding:15px 17px 12px;background:#f1f2ff;border:2px solid var(--ink);border-radius:18px}
+.channel.music{background:#fff0db}
+.channel h3{display:flex;align-items:center;gap:8px;margin:0;font-size:1.09rem;font-weight:900}
+.channel input[type=range]{cursor:pointer;accent-color:#3658ed;flex:1;min-height:35px;padding:0;background:transparent;margin:0}
+.channel output{font-weight:800;min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+.channel .between+.between{margin-top:9px}
+.switch{width:58px;height:32px;position:relative;border:2px solid;border-radius:24px;background:#d0d2db}
+.switch::before{content:'';position:absolute;left:3px;width:19px;height:19px;border:2px solid;border-radius:50%;background:white;transition:transform .15s}
+.switch[aria-checked=true]{background:var(--gold)}
+.switch[aria-checked=true]::before{transform:translateX(25px);background:var(--ink)}
+.channel:has([aria-checked=false]) input{opacity:.55}
+#soundMessage:empty{display:none}
+#soundMessage{font-size:.9rem;color:#992638}
+.mix .secondary{min-height:45px}
+.timer{position:relative;overflow:hidden;gap:clamp(8px,3vw,16px);padding:10px 8px 14px}
+.timer button{font-weight:800;min-width:40px;min-height:40px}
+.timer .bar{position:absolute;left:0;right:0;bottom:0;height:5px;background:var(--blue);transform-origin:left}
+.timer.urgent{background:#ffe6e9;color:#b41333}
+.timer.urgent .bar{background:#ce2640}
+.timer.paused .bar{background:#727486}
+.timer.paused:not(.urgent){background:#fff3c8}
+@media(max-width:360px){.timer b{font-size:1.3rem}.timer>svg{display:none}.channel{padding-inline:12px}}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%23ffda32'/%3E%3Cpath d='M3 14Q20 9 37 14Q35 34 20 25Q5 34 3 14'/%3E%3Cpath fill='white' d='M8 17L17 20Q10 26 8 17M32 17L23 20Q30 26 32 17'/%3E%3C/svg%3E">
 </head>
@@ -215,6 +239,6 @@ dialog:has(.picker) .dialoghead{margin-bottom:16px}
 <main id="app"></main>
 <dialog id="modal" aria-labelledby="heading"></dialog>
 <div id="toast" role="status"></div>
-<script src="./party-v3.js"></script>
+<script src="./party-v3.js?v=4.0"></script>
 </body>
 </html>
