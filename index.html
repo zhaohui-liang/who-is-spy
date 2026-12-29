@@ -235,6 +235,57 @@ dialog:has(.picker) .dialoghead{margin-bottom:16px}
 .mix .build{font-size:12px;text-align:center}
 .mix{gap:14px}
 @media(max-height:730px){.mix{gap:10px}.mix .channel{padding-block:8px}.mix .primary{min-height:48px}.mix .channel .between+.between{margin-top:3px}}
+/* Bilingual setup and longer English labels */
+.language{padding:0 17px;min-width:72px;background:#ffdf4b;font-weight:850}
+.tool.language:focus-visible{outline-color:white}
+.person,.chip,.line b,.board h2,.badge,.dialoghead h2{overflow-wrap:anywhere}
+.line>span:last-child{flex-shrink:0}
+.board .panelhead>span{white-space:nowrap;flex-shrink:0}
+.deckLabel,.choice{min-width:0}
+.deckLabel{overflow-wrap:anywhere}
+:lang(en) .home .label{letter-spacing:-.02em}
+html:lang(en) .filter{font-size:14px;letter-spacing:-.025em}
+html:lang(en) .filters{grid-template-columns:.7fr .9fr 1.3fr .9fr 1fr}
+html:lang(en) .deckgrid .option{line-height:1.16;font-size:.92rem;padding:6px 4px;overflow-wrap:anywhere}
+html:lang(en) .deckgrid .option small{font-size:.76rem}
+html:lang(en) .primary,html:lang(en) .secondary{letter-spacing:0;line-height:1.2;padding:10px 12px}
+html:lang(en) .board .panelhead{font-size:1rem;text-align:left}
+html:lang(en) .timer{gap:10px}
+html:lang(en) #timebtn,html:lang(en) .timer button{font-size:14px}
+html:lang(en) .rules p{line-height:1.48}
+html:lang(en) .secret .big{line-height:1.15;hyphens:auto}
+html:lang(en) .results b{font-size:1.04rem;line-height:1.2}
+html:lang(en) .deckLabel small{font-size:12px}
+html:lang(en) .compatBox{line-height:1.35}
+@media(max-width:480px){
+ .tool.language{font-size:14px;min-width:56px;padding:0 11px}
+ header .group{gap:9px}
+ html:lang(en) .filter{font-size:13px}
+ html:lang(en) .label{font-size:1.02rem;gap:7px}
+ html:lang(en) .choice{font-size:14px;max-width:52%}
+ html:lang(en) .deckgrid .option{font-size:13px}
+ html:lang(en) .deckgrid .option small{font-size:11px}
+ html:lang(en) .board .panelhead{font-size:.94rem}
+ html:lang(en) .channel h3{font-size:1rem}
+ html:lang(en) .channel .switch{flex-shrink:0}
+ html:lang(en) .secret .big{font-size:clamp(1.45rem,6.4vw,1.9rem)}
+}
+@media(max-width:375px){
+ header{padding-inline:13px;gap:6px}
+ header .group{gap:7px}
+ .tool.text{padding:0 9px}
+ .tool.language{padding:0 8px}
+ html:lang(en) .label{font-size:15px}
+ html:lang(en) .timer>svg{display:none}
+ html:lang(en) .timer{gap:8px}
+ html:lang(en) .deckgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ html:lang(en) .filter{font-size:12px}
+ html:lang(en) .home h2{font-size:1.25rem}
+ html:lang(en) .tool.text svg{display:none}
+ html:lang(en) .board .badge{font-size:12px;padding:5px 8px}
+ html:lang(en) .channel h3 svg{display:none}
+}
+
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%23ffda32'/%3E%3Cpath d='M3 14Q20 9 37 14Q35 34 20 25Q5 34 3 14'/%3E%3Cpath fill='white' d='M8 17L17 20Q10 26 8 17M32 17L23 20Q30 26 32 17'/%3E%3C/svg%3E">
 </head>
@@ -244,6 +295,6 @@ dialog:has(.picker) .dialoghead{margin-bottom:16px}
 <main id="app"></main>
 <dialog id="modal" aria-labelledby="heading"></dialog>
 <div id="toast" role="status"></div>
-<script src="./party-v3.js?v=4.1"></script>
+<script src="./party-v3.js?v=5.0"></script>
 </body>
 </html>
