@@ -197,7 +197,7 @@ function wordPool(name,mode=L("全部","All")){
 
 ;
 
-const defaults=()=>({n:6,spy:1,blank:0,names:[],deck:mixDeck,mode:L("全部","All"),custom:['','']});
+const defaults=()=>({n:6,spy:1,blank:0,allowAbstain:true,names:[],deck:mixDeck,mode:L("全部","All"),custom:['','']});
 const roleName={spy:L("卧底","Spy"),civil:L("平民","Civilian"),blank:L("白板","Blank")};
 function maxSpecial(n){return Math.floor((n-1)/2)}
 function limits(c,key){
@@ -251,7 +251,7 @@ function pickWords(c,recent){
 function makeGame(c,recent){
  const [civil,spy]=pickWords(c,recent);
  const roles=shuffled(Array.from({length:c.n},(_,i)=>i<c.spy?'spy':i<c.spy+c.blank?'blank':'civil'));
- return {phase:'deal',word:{civil,spy,blank:L("白板","Blank")},players:roles.map((role,i)=>({id:i,role,out:false})),round:1,turn:0,history:[],first:0};
+ return {phase:'deal',allowAbstain:c.allowAbstain!==false,word:{civil,spy,blank:L("白板","Blank")},players:roles.map((role,i)=>({id:i,role,out:false})),round:1,turn:0,history:[],first:0};
 }
 function living(g,role){return g.players.filter(p=>!p.out&&(!role||p.role===role)).map(p=>p.id)}
 function speak(g){
@@ -267,38 +267,63 @@ function vote(g){
  g.candidates=g.tie?g.order.slice():living(g);
  g.voters=living(g).filter(id=>!g.tie||!g.candidates.includes(id));
  if(!g.voters.length)g.voters=living(g);
- g.tally={};
+ // Keep the voter-to-choice map only as long as a replacement vote may be needed.
+ g.tally={};g.choices={};g.failed=[];g.revote=[];
 }
-// A submitted challenge replaces the whole ballot. Never store the proposed word.
+function projectedWin(g){
+ const alive=g.players.filter(p=>!p.out&&!g.failed.includes(p.id));
+ const spies=alive.filter(p=>p.role==='spy').length;
+ return spies===0||spies*2>=alive.length;
+}
+function closeBallot(g,early=false,winner=null){
+ const tally={...g.tally};
+ const highest=Math.max(0,...g.candidates.map(i=>tally[i]||0));
+ const tied=!early&&highest?g.candidates.filter(i=>tally[i]===highest):[];
+ const out=tied.length===1?tied[0]:null;
+ const r={round:g.round,tie:g.tie,allowAbstain:g.allowAbstain!==false,failed:g.failed.slice(),candidates:g.candidates.slice(),
+  tally,out,pk:!g.tie&&tied.length>1?tied:[],abstain:!early&&!highest,early,winner};
+ g.history.push(r);g.last=r;
+ // Apply all eliminations once. Early finishes never eliminate the partial vote leader.
+ for(const id of r.failed)g.players[id].out=true;
+ if(out!==null)g.players[out].out=true;
+ delete g.choices;delete g.failed;delete g.revote;
+ g.phase='count';
+ if(winner!==null)finish(g,'spy',L("猜中了平民词，卧底阵营立即获胜！","guessed the civilian word. The spies win instantly!"),winner);
+ else if(early)advance(g);
+}
 function challenge(g,answer){
  if(g.phase!=='vote'||!normalized(answer))return false;
- const id=g.voters[g.turn], player=g.players[id];
- if(!player||player.out||player.role==='blank')return false;
- const won=player.role==='spy'&&normalized(answer)===normalized(g.word.civil);
- g.tally={};
- g.last={round:g.round,tie:g.tie,challenger:id,won,out:won?null:id,pk:[],tally:{}};
- g.history.push(g.last);
- if(won)finish(g,'spy',L("猜中了平民词，卧底阵营立即获胜！","guessed the civilian word. The spies win instantly!"),id);
- else {
-  player.out=true;
-  g.phase='count';
+ const id=g.voters[g.turn],player=g.players[id];
+ if(!player||player.out||g.failed.includes(id)||player.role==='blank'||g.revote.includes(id))return false;
+ if(player.role==='spy'&&normalized(answer)===normalized(g.word.civil)){
+  closeBallot(g,true,id);return true;
  }
+ g.failed.push(id);
+ g.candidates=g.candidates.filter(i=>i!==id);
+ // Preserve every valid vote. Only voters whose target just became ineligible return.
+ const redo=g.voters.slice(0,g.turn).filter(i=>g.choices[i]===id);
+ for(const i of redo)delete g.choices[i];
+ delete g.tally[id];
+ if(redo.length){
+  g.voters=g.voters.filter(i=>!redo.includes(i)).concat(redo);
+  g.turn-=redo.length;
+  g.revote=[...new Set([...g.revote,...redo])];
+ }
+ if(projectedWin(g))closeBallot(g,true);
+ else if(++g.turn>=g.voters.length)closeBallot(g);
  return true;
 }
 function cast(g,id){
- if(g.phase!=='vote'||(id!==-1&&(!g.candidates.includes(id)||g.voters[g.turn]===id)))throw Error(L("无效票","Invalid vote"));
+ const voter=g.voters?.[g.turn];
+ if(g.phase!=='vote'||voter==null||g.players[voter].out||g.failed.includes(voter)||
+    g.choices[voter]!=null||(id===-1&&g.allowAbstain===false)||(id!==-1&&(!g.candidates.includes(id)||voter===id)))throw Error(L("无效票","Invalid vote"));
+ g.choices[voter]=id;
  g.tally[id]=(g.tally[id]||0)+1;
- if(++g.turn<g.voters.length)return;
- const highest=Math.max(...g.candidates.map(i=>g.tally[i]||0));
- const tied=g.candidates.filter(i=>g.tally[i]===highest);
- const out=tied.length===1?tied[0]:null;
- g.last={round:g.round,tie:g.tie,tally:g.tally,out,pk:!g.tie&&tied.length>1?tied:[],abstain:!highest};
- g.history.push(g.last);
- if(out!==null)g.players[out].out=true;
- g.phase='count';
+ if(++g.turn>=g.voters.length)closeBallot(g);
 }
 function finish(g,winner,why,guesser=null){Object.assign(g,{winner,why,guesser,phase:'end'})}
 function advance(g){
+ if(g.phase!=='count')return;
  if(g.last.pk.length){g.tie=true;g.turn=0;g.order=g.last.pk;g.phase='talk';return}
  const out=g.players[g.last.out];
  g.guesses=out?.role==='blank'?[out.id]:[];
@@ -319,7 +344,7 @@ function normalized(s){
 function guess(g,s){
  const id=g.guesses.shift();
  if(normalized(s)===normalized(g.word.civil))finish(g,'blank',L("猜中了平民词，独自获胜！","guessed the civilian word and wins solo!"),id);
- else g.phase='miss';
+ else {g.players[id].out=true;g.phase='miss'}
 }
 
 ;
@@ -342,6 +367,7 @@ const paths={
 };
 function icon(k,size=22){return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[k]}</svg>`}
 const art={
+ ballot:'<rect x="4" y="16" width="36" height="23" rx="5" fill="#6bc7ee"/><path d="M8 25h28" fill="none"/><path d="M14 25 9 9l21-5 5 21Z" fill="#fffdf6"/><path d="m16 15 5 4 6-9" stroke="#2560cd" fill="none"/>',
  n:'<path d="M23 34Q23 21 32 21T42 32Q42 36 39 36H23Z" fill="#ffc933"/><circle cx="32" cy="14" r="6.7" fill="#ffdb42"/><path d="M3 35Q4 22 17 22T31 35Q31 39 27 39H7Q3 39 3 35Z" fill="#6496ff"/><circle cx="17" cy="14" r="9.3" fill="#84b4ff"/><path d="M9 32Q9 30 13 29" stroke="white" stroke-width="2.5"/>',
  spy:'<path d="M12 18Q10 11 15 5Q16 3 21 5Q23 6 27 4Q31 3 33 17" fill="#fa5973"/><path d="M11 20Q21 14 33 20L37 35Q22 42 7 35Z" fill="#141420"/><path d="M3 20Q3 15 21 15T41 20Q41 24 21 23T3 20Z" fill="#ff7287"/><path d="M5 27 21 40 4 36ZM39 27 23 40 40 36Z" fill="#ff7287"/><path d="M12 25 20 27Q14 34 12 25M32 25 24 27Q30 34 32 25" fill="white" stroke="none"/>',
  blank:'<path d="M6 36V20C6-1 37-1 37 20V36Q37 41 33 38L28 34 23 39Q21 41 19 39L14 34 9 38Q6 40 6 36Z" fill="white"/><path d="M33 19V34L28 30Q32 25 30 14Z" fill="#ced4ed" stroke="none"/><path d="M15 19v4M26 19v4" stroke-width="4"/><path d="M19 28q2 2 4 0" stroke-width="2"/>',
@@ -360,6 +386,16 @@ let dealClickAt=-1000;
 let c=defaults(),g=null,sound=true,recent=[],revealed=false,selected=null,draft,seconds=60,timer=null,ctx,msg;
 try{const old=JSON.parse(sessionStorage.getItem(sessionKey));if(old)({c,g,sound,recent}=old)}catch{}
 c.mode??=L("全部","All");
+// V5 stored only aggregate votes. Preserve completed turns when upgrading mid-game.
+if(g?.phase==='vote'&&!g.choices){
+ g.choices={};g.revote=[];g.failed=[];
+}
+c.allowAbstain??=true;
+try{
+ const savedAbstain=localStorage.getItem('spy-allow-abstain');
+ if(savedAbstain!==null)c.allowAbstain=savedAbstain!=='false';
+}catch{}
+if(g)g.allowAbstain??=true;
 function save(){try{sessionStorage.setItem(sessionKey,JSON.stringify({c,g,sound,recent}))}catch{}}
 // Keep preferences separate from the hidden game state.
 const mix={fx:sound,compat:false,music:false,fxLevel:80,musicLevel:38};
@@ -568,7 +604,7 @@ function showMix(){
   </div>
   <p id="soundMessage" role="status">${esc(audioError)}</p>
   ${secondary('audition',icon('play',17)+L("试听翻牌声","Test sound"))}
-  ${primary('close',L("完成","Done"))}<small class="build">${L("谁是卧底 ","Who’s the Spy? ")}· V5.0</small></div>`);
+  ${primary('close',L("完成","Done"))}<small class="build">${L("谁是卧底 ","Who’s the Spy? ")}· V6.0</small></div>`);
  $('#modal [data-do="audition"]').disabled=!mix.fx||!mix.fxLevel;
 }
 function updateChannel(id,on){
@@ -599,7 +635,7 @@ function changeLanguage(){
   const prev=JSON.parse(sessionStorage.getItem(key));
   if(!prev?.g){
    const base=prev?.c||{deck:en?'综合随机':'Shuffle',mode:en?'全部':'All',custom:['','']};
-   Object.assign(base,{n:c.n,spy:c.spy,blank:c.blank,names:c.names});
+   Object.assign(base,{n:c.n,spy:c.spy,blank:c.blank,allowAbstain:c.allowAbstain,names:c.names});
    sessionStorage.setItem(key,JSON.stringify({c:base,g:null,sound,recent:prev?.recent||[]}));
   }
  }catch{}
@@ -621,6 +657,8 @@ function home(){
  <section class="panel home"><div class="panelhead"><h2 class="mark">${L("对局设置","Game setup")}</h2>${button('names',icon('edit',17)+L("玩家昵称","Names"),'edit')}</div>
  ${setting('n',L("玩家人数","Players"))}${setting('spy',L("卧底人数","Spies"))}${setting('blank',L("白板人数","Blanks"))}
  <div class="row"><span class="label">${pic('deck')}${L("游戏词库","Word pack")}</span>${button('deck',deckLabel()+icon('chev',18),'choice',L("aria-label=\"选择游戏词库\"","aria-label=\"Choose a word pack\""))}</div>
+ <div class="row votingPref"><span class="label">${pic('ballot')}${L("允许弃票","Allow abstaining")}</span>
+ ${button('abstainSetting','','switch',`role="switch" aria-label="${L('允许弃票','Allow abstaining')}" aria-checked="${c.allowAbstain}"`)}</div>
  ${primary('start',icon('play',23)+L("开始游戏","Start game"))}</section>`;
 }
 function popup(heading,body){
@@ -629,14 +667,16 @@ function popup(heading,body){
  modal.scrollTop=0;
 }
 function rules(){
+ const canSkip=(g??c).allowAbstain!==false;
+ const voteRule=canSkip?L("本局允许弃票，也可以投给其他玩家。","Vote for someone else or abstain."):L("本局不允许弃票，投票时必须选择其他玩家。","Abstaining is off. Choose another player to cast a vote.");
  popup(L("玩法说明","How to play"),`<div class="rules"><p>${L("一部手机轮流传，按座位顺序编号。支持 3–20 人，开局时平民人数必须过半。","Pass one phone around the table. Play with 3–20 people. Civilians must start in the majority.")}</p>
  <div class="line">${pic('civil')}${L("平民 ","Civilians ")}· ${c.n-c.spy-c.blank}${L(" 人","")}</div><p>${L("大家拿到同一个词。找出所有卧底，并防止白板猜中平民词。","Share one word. Vote out the spies and keep your word secret from the blanks.")}</p>
  <div class="line">${pic('spy')}${L("卧底 ","Spies ")}· ${c.spy}${L(" 人","")}</div><p>${L("拿到相近的另一个词。卧底占存活人数的一半或更多，或任一卧底猜中平民词，卧底阵营获胜。","Get a related word. Win by making up at least half of the remaining players or by guessing the civilian word.")}</p>
  <div class="line">${pic('blank')}${L("白板 ","Blanks ")}· ${c.blank}${L(" 人","")}</div><p>${L("没有词，靠其他人的描述推理。被投出时可猜一次平民词。最后一名卧底出局时，仍在场的白板按座号依次猜一次。先猜中者独赢，猜错即出局。","Get no word. If voted out, you get one guess. When the last spy leaves, surviving blanks guess in seat order. The first to guess correctly wins alone.")}</p>
- <h3>1. ${L("传手机看词","Check your word")}</h3><p>${L("只有白板知道自己的身份。其他人只看到词语，看完请先盖牌再传给下一位。","Only blanks know their role. Everyone else sees a word. Read it in private and hide it before passing the phone.")}</p>
+ <h3>1. ${L("传手机看词","Check your word")}</h3><p>${L("只有白板知道自己的身份。其他人只看到词语，看完请先盖牌再传给下一位。全员就绪后、开始发言前，可按座号复看自己的牌。","Only blanks know their role. Everyone else sees a word. Read it in private and hide it before passing the phone. Once all cards have been seen, you can check your own card again before the first clue.")}</p>
  <h3>2. ${L("轮流描述","Give clues")}</h3><p>${L("首轮从随机一位有词的玩家开始，按座号轮流描述。不能直接说出词语，也不能重复别人的描述。每位玩家自动计时 60 秒，可暂停或重置。时间到后手动切换下一位。","Someone with a word goes first, then play follows seat order. Give a fresh clue without saying your word. Each turn starts a 60-second timer. Pause or reset it as needed, then tap to move on.")}</p>
- <h3>3. ${L("匿名投票","Vote in secret")}</h3><p>${L("每人一票，可以弃票，不能投自己。最高票出局并公开身份。平票时由并列者发言，其他人复投。若全员并列则全员复投。再平票或全员弃票，本轮无人出局。","Vote for someone else or abstain. The player with the most votes is out and reveals their role. Tied players give another clue and the others vote again. If everyone ties, everyone votes. A second tie or a round of abstentions eliminates nobody.")}</p>
- <h3>4. ${L("挑战猜词","Guess instead")}</h3><p>${L("普通投票和加赛时，轮到你投票且还没交票，就可以用一次猜词机会代替投票。输入完整的平民词。卧底猜中，全体卧底立即获胜。卧底猜错，或平民提交任何答案，挑战者立即出局，本次投票作废，本轮结束。白板只按白板规则猜词。","Before you cast a vote, even in a runoff, you may guess the civilian word instead. A correct spy wins for all spies. A wrong spy or any civilian who guesses is out. A submitted guess cancels this ballot. Blanks must wait for their own turn to guess.")}</p></div>`+actions(primary('close',L("知道了","Got it"))));
+ <h3>3. ${L("匿名投票","Vote in secret")}</h3><p>${voteRule}${L("最高票出局并公开身份。平票时由并列者发言，其他人复投。若全员并列则全员复投。再平票则不按票数淘汰玩家。"," The player with the most votes is out and reveals their role. Tied players give another clue and the others vote again. If everyone ties, everyone votes. A second tie means nobody is voted out.")}${canSkip?L("全员弃票也不按票数淘汰玩家。"," The same applies if everyone abstains."):""}</p>
+ <h3>4. ${L("挑战猜词","Guess instead")}</h3><p>${L("轮到你投票时，可以放弃这票，改猜平民词。卧底猜中全队立即获胜。卧底猜错或平民提交任何答案都将出局。若已分出胜负则提前结束，白板仍保留最后猜词机会。否则保留有效票，投给挑战失败者的人需要补投。补投时不能再猜。最后一起公布票数、猜词出局者和投票出局者。","On your turn you may guess the civilian word instead of voting. A correct spy wins for all spies. A spy who misses or a civilian who guesses is out. If that decides the game, voting stops. Blanks keep their final guesses. Otherwise valid votes stand. Anyone who voted for a failed guesser must vote again without guessing. All eliminations and totals appear together.")}</p></div>`+actions(primary('close',L("知道了","Got it"))));
 }
 function names(){
  popup(L("玩家昵称","Names"),`<p>${L("按座位顺序填写，留空会使用默认编号。","Enter names in seating order. Leave a field empty to use its player number.")}</p><div class="names">${Array.from({length:c.n},(_,i)=>`<label><span>${en?"Seat "+(i+1):(i+1)+" 号"}</span><input maxlength="${en?16:6}" autocomplete="off" value="${esc(c.names[i]||'')}" placeholder="${en?"Player "+(i+1):(i+1)+" 号玩家"}"></label>`).join('')}</div>`+actions(primary('saveNames',L("保存昵称","Save names"))));
@@ -687,12 +727,55 @@ function avatar(k){return '<div class="avatar">'+pic(k,80)+'</div>'}
 function pass(id,action,label){
  return avatar('hidden')+`<p>${L("请把设备交给","Pass the phone to")}</p><h1>${full(id)}</h1><p>${L("确认只有自己能看到屏幕","Make sure only you can see the screen.")}</p>`+actions(primary(action,icon('eye')+label));
 }
-function deal(){
- const id=g.turn,role=g.players[id].role;
- return heading(L("秘密看词","Secret words"),(id+1)+' / '+c.n)+progress(c.n)+(revealed?
- `<b>${full(id)}</b><div class="secret">${role==='blank'?pic('blank',53):L("<strong>你的词语是</strong>","<strong>Your word</strong>")}<div class="big">${esc(g.word[role])}</div></div><p>${role==='blank'?L("你没有词，听其他人的描述再随机应变。","You have no word. Listen closely and blend in."):L("记住这个词，别让其他人看到。","Remember it and keep it to yourself.")}</p>`+
- actions(primary('cover',icon('lock')+L("我记住了，盖牌","Hide my word"))):pass(id,'reveal',L("查看我的词","Show my word")));
+function privateCard(id){
+ const role=g.players[id].role;
+ return `<div class="secret">${role==='blank'?pic('blank',53):L("<strong>你的词语是</strong>","<strong>Your word</strong>")}<div class="big">${esc(g.word[role])}</div></div><p>${role==='blank'?L("你没有词，听其他人的描述再随机应变。","You have no word. Listen closely and blend in."):L("记住这个词，别让其他人看到。","Remember it and keep it to yourself.")}</p>`;
 }
+function deal(){
+ const id=g.turn;
+ return heading(L("秘密看词","Secret words"),(id+1)+' / '+c.n)+progress(c.n)+(revealed?
+ '<b>'+full(id)+'</b>'+privateCard(id)+actions(primary('cover',icon('lock')+L("我记住了，盖牌","Hide my word"))):pass(id,'reveal',L("查看我的词","Show my word")));
+}
+function ready(){
+ return heading(L("看词完毕","Cards dealt"),c.n+L(" 人"," players"))+avatar('n')+
+  L("<h1>全员就绪！</h1><p>忘记词语的玩家可以先复看自己的卡牌。<br>开始发言后就不能再看了。</p>","<h1>Everyone’s ready!</h1><p>Need a reminder? Check your own card now. Cards lock when the first clue starts.</p>")+
+  actions(primary('begin',L("开始发言","Start clues")),secondary('review',icon('eye')+L("再看一次手牌","Check my card")));
+}
+// Never store a review selection or a revealed card in game state.
+let reviewSeat=null,reviewTimer=null;
+function clearReview(){
+ clearTimeout(reviewTimer);reviewTimer=null;reviewSeat=null;
+ if(modal.querySelector('.privateReview'))modal.innerHTML='';
+}
+function hideReview(){
+ if(reviewSeat===null)return;
+ if(modal.open)modal.close();
+ clearReview();
+}
+function reviewSeats(){
+ if(g?.phase!=='ready')return;
+ clearReview();
+ popup(L("再看一次手牌","Check my card"),'<div class="privateReview"><p>'+
+  L("把手机交给需要复看的玩家，只选自己的座号。","Hand the phone to the player who needs a reminder. Choose only your own seat.")+
+  '</p><div class="grid vote">'+g.players.map(p=>button('seat'+p.id,tag(p.id),'person')).join('')+'</div></div>');
+}
+function selectReview(id){
+ if(g?.phase!=='ready'||!modal.open||!g.players[id])return;
+ reviewSeat=id;
+ popup(L("确认座号","Confirm your seat"),`<div class="privateReview centered">${avatar('hidden')}<h2>${full(id)}</h2>
+  <p>${L("请确认是你本人，别让其他人看到屏幕。","Is this your seat? Keep the screen to yourself.")}</p>
+  ${actions(primary('showReview',icon('eye')+L("是我，查看手牌","Yes, show my card")),secondary('review',L("重选座号","Choose another seat")))}</div>`);
+}
+function showReview(){
+ if(g?.phase!=='ready'||!modal.open||reviewSeat===null||reviewTimer!==null)return;
+ popup(L("我的手牌","My card"),`<div class="privateReview centered"><b>${full(reviewSeat)}</b>
+  ${privateCard(reviewSeat)}<div class="reviewLine" aria-hidden="true"></div>
+  <small>${L("8 秒后自动盖牌","Hides automatically after 8 seconds")}</small>
+  ${actions(primary('hideReview',icon('lock')+L("盖牌并返回","Hide and return")))}</div>`);
+ reviewTimer=setTimeout(hideReview,8000);
+}
+modal.addEventListener('close',()=>{if(!modal.open)clearReview()});
+modal.addEventListener('cancel',()=>{if(reviewSeat!==null)hideReview()});
 function talk(){
  const id=g.order[g.turn];
  return heading(roundTitle(g.round)+' · '+(g.tie?L("平票加赛","Tiebreak"):L("轮流发言","Clues")),(g.turn+1)+' / '+g.order.length)+
@@ -703,7 +786,7 @@ function talk(){
  actions(primary('next',g.turn===g.order.length-1?L("发言完毕，进入投票","Start voting"):L("下一位发言","Next player")),button('skip',L("大家都说完了，直接投票","Everyone’s done? Skip to voting"),'link'));
 }
 function challengeDialog(){
- if(!revealed||g.phase!=='vote')return;
+ if(!revealed||g.phase!=='vote'||g.revote.includes(g.voters[g.turn]))return;
  const id=g.voters[g.turn];
  if(g.players[id].role==='blank'){
   popup(L("白板猜词","Blank’s guess"),L("<p>白板本轮只能投票。被投出或最后一名卧底出局时，你可以猜一次平民词。</p>","<p>Blanks can only vote here. You get one guess when voted out or when the last spy is eliminated.</p>")+actions(primary('close',L("返回投票","Back to voting"))));
@@ -714,7 +797,7 @@ function challengeDialog(){
  <div class="stakes"><b>${L("卧底猜中","Spy guesses right")}</b> ${L("卧底阵营立即获胜","All spies win.")}<br><b>${L("卧底猜错","Spy guesses wrong")}</b> ${L("你立即出局","You’re out.")}<br><b>${L("平民提交","Civilian guesses")}</b> ${L("无论答案对错都出局","You’re out, even if correct.")}</div>
  <label class="field">${L("你猜的平民词","Your guess for the civilian word")}<input id="challengeWord" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="${en?80:32}" placeholder="${L("输入完整词语","Enter the full word or phrase")}"></label>
  <div id="challengeErr" class="err" role="alert"></div>
- <p>${L("提交后不能撤回，本轮投票作废。","Submitting cancels this vote and cannot be undone.")}</p></div>`+
+ <p>${L("提交后无法撤回。若胜负未定，其他人继续投票，最后统一计票。","Your guess is final. Unless it decides the game, voting continues and all results appear together.")}</p></div>`+
  actions(primary('commitChallenge',L("确认提交猜词","Submit guess")),secondary('close',L("取消，返回投票","Cancel and vote"))));
  $('#challengeWord').focus();
 }
@@ -724,31 +807,51 @@ function clearChallenge(){
 }
 modal.addEventListener('close',clearChallenge);
 function ballot(){
- const id=g.voters[g.turn];
- return heading(roundTitle(g.round)+' · '+(g.tie?L("加赛投票","Runoff"):L("匿名投票","Vote in secret")),(g.turn+1)+' / '+g.voters.length)+progress(g.voters.length)+
- (revealed?`<h2>${full(id)}</h2><p style="margin-top:10px">${L("你认为谁是卧底？","Who do you think is a spy?")}</p>
- ${button('challenge',pic('spy',27)+L("挑战猜词","Guess instead"),'challengeBtn')}
- <div class="grid vote">${g.candidates.map(i=>button('pick'+i,tag(i),'person',i===id?'disabled':'')).join('')}${button('pick-1',L("弃票","Abstain"),'person wide')}</div>`+actions(primary('cast',L("确认投票","Cast vote"),true)):pass(id,'reveal',L("我要投票","Vote now")));
+ const id=g.voters[g.turn],redo=g.revote.includes(id);
+ const redoHint=g.allowAbstain===false?L("原选票已失效，请重新选择一位玩家。","Your earlier vote no longer counts. Choose another player."):L("原选票已失效，请重新投票或弃票。","Your earlier vote no longer counts. Vote again or abstain.");
+ const pending=g.failed.length?`<div class="pending">${L("猜词失败，待结算","Out by guess")} · ${g.failed.map(tag).join(L("、",", "))}</div>`:'';
+ const status=redo?L("补投","Re-vote"):g.tie?L("加赛投票","Runoff"):L("匿名投票","Vote in secret");
+ return heading(roundTitle(g.round)+' · '+status,(g.turn+1)+' / '+g.voters.length)+progress(g.voters.length)+pending+
+ (revealed?`<h2>${full(id)}</h2><p style="margin-top:10px">${redo?redoHint:L("你认为谁是卧底？","Who do you think is a spy?")}</p>
+ ${redo?'':button('challenge',pic('spy',27)+L("挑战猜词","Guess instead"),'challengeBtn')}
+ <div class="grid vote">${g.candidates.map(i=>button('pick'+i,tag(i),'person',i===id?'disabled':'')).join('')}${g.allowAbstain===false?'':button('pick-1',L("弃票","Abstain"),'person wide')}</div>`+actions(primary('cast',L("确认投票","Cast vote"),true)):pass(id,'reveal',redo?L("重新投票","Vote again"):L("我要投票","Vote now")));
+}
+function resultCards(r){
+ const failed=r.failed??(r.challenger!=null&&!r.won?[r.challenger]:[]);
+ const winner=r.winner??(r.won?r.challenger:null);
+ const card=(id,label,kind)=>`<div class="outCard ${kind}"><b>${full(id)} · ${roleName[g.players[id].role]}</b><span>${label}</span></div>`;
+ let lines=failed.map(id=>card(id,L("猜词出局","Out by guess"),'byGuess')).join('');
+ if(winner!=null)lines+=card(winner,L("猜中获胜","Correct guess"),'correct');
+ else if(r.out!=null&&!failed.includes(r.out))lines+=card(r.out,L("投票出局","Voted out"),'byVote');
+ return lines?'<div class="outList">'+lines+'</div>':'';
 }
 function votes(r){
- if(r.challenger!=null){
-  const p=g.players[r.challenger];
-  return `<div class="list"><div class="line"><b>${full(p.id)} · ${roleName[p.role]}</b><span>${r.won?L("猜中获胜","Correct guess"):L("挑战出局","Out by guess")}</span></div></div>`;
- }
- const ids=Object.keys(r.tally).map(Number).sort((a,b)=>r.tally[b]-r.tally[a]);
- return '<div class="list">'+ids.map(i=>`<div class="line"><b>${i<0?L("弃票","Abstain"):full(i)}</b><span>${r.tally[i]}${en?(r.tally[i]===1?' vote':' votes'):' 票'}</span></div>`).join('')+'</div>';
+ if(r.challenger!=null)return resultCards(r); // V5 round history
+ const ids=(r.candidates??Object.keys(r.tally).map(Number).filter(id=>id>=0)).slice();
+ const n=i=>r.tally[i]||0;
+ ids.sort((a,b)=>n(b)-n(a)||a-b);
+ const total=ids.reduce((sum,id)=>sum+n(id),0)+n(-1);
+ const top=Math.max(1,...ids.map(n));
+ const title=r.early?L("提前结束 · 已投票不淘汰","Ended early · votes not applied"):L("最终计票","Final tally");
+ const rows=(r.allowAbstain===false?ids:ids.concat(-1)).map(id=>{
+  const leader=id>=0&&(r.out===id||r.pk.includes(id));
+  const count=n(id);
+  return `<div class="tallyRow ${leader?'topVote':''} ${id===-1?'abstained':''}">
+   <b>${id===-1?L("弃票","Abstain"):full(id)}</b>
+   <span class="track" aria-hidden="true"><i style="width:${100*count/top}%"></i></span>
+   <strong>${count}${en?(count===1?' vote':' votes'):' 票'}</strong></div>`;
+ }).join('');
+ return resultCards(r)+`<section class="tally"><div class="between"><b>${title}</b><small>${en?total+(total===1?' ballot':' ballots'):'共 '+total+' 票'}</small></div>${rows}</section>`;
 }
 function count(){
  const r=g.last,out=g.players[r.out];
- if(r.challenger!=null){
-  const lastSpy=!living(g,'spy').length;
-  return heading(roundTitle(g.round),L("挑战失败","Wrong move"))+avatar(out.role)+
-   `<h1>${full(out.id)} ${L("出局","is out")}</h1><p>${out.role==='civil'?L("该玩家是平民，提交答案即出局。","A civilian is out for guessing."):L("该玩家是卧底，未猜中平民词。","A spy guessed the wrong word.")}</p><p>${L("本轮投票作废，猜词内容保密。","The vote is canceled. The guess stays private.")}</p>`+
-   actions(primary('advance',lastSpy&&living(g,'blank').length?L("白板猜词","Blank’s guess"):lastSpy||living(g,'spy').length*2>=living(g).length?L("查看结果","See results"):L("进入下一轮","Next round")));
- }
+ const blankTurn=out?.role==='blank'||(!living(g,'spy').length&&living(g,'blank').length);
+ const terminal=!living(g,'spy').length||living(g,'spy').length*2>=living(g).length;
+ const label=r.pk.length?L("开始加赛","Start tiebreak"):blankTurn?L("白板猜词","Blank’s guess"):terminal?L("查看胜负","See winner"):L("进入下一轮","Next round");
+ const title=out?L("本轮出局","Eliminated"):r.pk.length?L("平票，进入加赛","It’s a tie!"):r.abstain?L("无人得票","No votes"):L("再次平票","Another tie!");
+ const note=out?'':r.pk.length?r.pk.map(tag).join(L("、",", "))+L(" 再次发言"," give another clue."):L("本次没有人因投票出局。","Nobody was voted out.");
  return heading(roundTitle(g.round),g.tie?L("加赛结果","Runoff results"):L("投票结果","Vote results"))+
- (out?avatar(out.role)+`<h1>${full(r.out)} ${L("出局","is out")}</h1><p>${L("身份是 ","Role · ")}<b>${roleName[out.role]}</b></p>`:
- `<h1>${r.pk.length?L("平票，进入加赛","It’s a tie!"):r.abstain?L("全员弃票","Everyone abstained"):L("再次平票","Another tie!")}</h1><p>${r.pk.length?r.pk.map(tag).join(L("、",", "))+L(" 再次发言"," give another clue."):L("本轮无人出局","Nobody is out this round.")}</p>`)+votes(r)+actions(primary('advance',r.pk.length?L("开始加赛","Start tiebreak"):out?.role==='blank'||(out?.role==='spy'&&!living(g,'spy').length&&living(g,'blank').length)?L("白板猜词","Blank’s guess"):L("继续","Continue")));
+  `<h1>${title}</h1>${note?'<p>'+note+'</p>':''}`+votes(r)+actions(primary('advance',label));
 }
 function guessing(){
  const id=g.guesses[0];
@@ -760,6 +863,7 @@ function end(){
  return heading(L("本局结束","Game over"),(en?g.round+(g.round===1?' round':' rounds'):'共 '+g.round+' 轮'))+avatar(g.winner)+`<h1><span class="mark" style="position:relative;isolation:isolate">${en?({civil:'Civilians win!',spy:'Spies win!',blank:'Blank wins!'})[g.winner]:roleName[g.winner]+'获胜！'}</span></h1>
  <p>${g.guesser!=null?full(g.guesser)+' ':''}${g.why}</p>
  <div class="results"><div>${L("平民词","Civilian word")}<b>${esc(g.word.civil)}</b></div><div>${L("卧底词","Spy word")}<b>${esc(g.word.spy)}</b></div></div>
+ ${g.last?.early?votes(g.last):''}
  ${actions(primary('again',gDeckCustom()?L("更换词语再玩","Choose new words"):L("再来一局","Play again")),secondary('home',L("返回设置","Setup")))}
  <div class="list">${g.players.map(p=>`<div class="line"><b>${full(p.id)}</b><span>${p.out?L("<span class=\"eliminated\">已出局 </span>","<span class=\"eliminated\">Out </span>"):''}<em class="${p.role}">${roleName[p.role]}</em></span></div>`).join('')}</div>
  ${button('log',icon('book',17)+L("查看各轮记录","Round history"),'link')}`;
@@ -817,7 +921,7 @@ function render(){
  save();navbar();
  app.className=g?'play':'';
  if(!g)return home();
- const pages={deal,ready:()=>heading(L("看词完毕","Cards dealt"),c.n+L(" 人"," players"))+avatar('n')+L("<h1>全员就绪！</h1><p>把设备放在大家都能看到的地方。</p>","<h1>Everyone’s ready!</h1><p>Put the phone where everyone can see it.</p>")+actions(primary('begin',L("开始发言","Start clues"))),talk,vote:ballot,count,guess:guessing,miss:()=>heading(L("白板猜词","Blank’s guess"),L("机会已用完","No guesses left"))+avatar('blank')+L("<h1>未猜中平民词</h1><p>白板出局，平民词仍然保密。</p>","<h1>No match</h1><p>This blank is out. The civilian word stays secret.</p>")+actions(primary('settle',L("继续","Continue"))),end};
+ const pages={deal,ready,talk,vote:ballot,count,guess:guessing,miss:()=>heading(L("白板猜词","Blank’s guess"),L("机会已用完","No guesses left"))+avatar('blank')+L("<h1>未猜中平民词</h1><p>白板出局，平民词仍然保密。</p>","<h1>No match</h1><p>This blank is out. The civilian word stays secret.</p>")+actions(primary('settle',L("继续","Continue"))),end};
  app.innerHTML='<section class="panel board">'+pages[g.phase]()+'</section>';
 }
 function next(){
@@ -831,7 +935,7 @@ function next(){
  switch(g?.phase){
   case 'talk':cue('turn');break;
   case 'vote':cue(g.turn===0?'vote':'stamp');break;
-  case 'count':cue(g.last.out==null?'tie':'out');break;
+  case 'count':cue(g.last.out==null&&!g.last.failed?.length?'tie':'out');break;
   case 'guess':cue('vote');break;
   case 'miss':cue('out');break;
   case 'end':cue(g.winner);break;
@@ -839,13 +943,14 @@ function next(){
 }
 function start(){g=makeGame(c,recent);if(gDeckCustom())c.custom=['',''];next()}
 function hide(){
+ hideReview();
  if(modal.open&&$('#challengeWord')){clearChallenge();modal.close()}
  if(g&&revealed){revealed=false;selected=null;render()}
  if($('#answer'))$('#answer').value='';
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)hide()});
 window.addEventListener('pagehide',hide);
-window.addEventListener('blur',()=>{if(g?.phase==='deal'&&revealed)hide()});
+window.addEventListener('blur',()=>{if(reviewSeat!==null||(g?.phase==='deal'&&revealed))hide()});
 document.addEventListener('click',async e=>{
  const el=e.target.closest('button[data-do]');if(!el||el.disabled)return;
  const a=el.dataset.do;
@@ -858,8 +963,8 @@ document.addEventListener('click',async e=>{
  if(a==='compat'){switchPlayback();return}
  if(a==='audition')audioNote('');
  activate();
- if(a==='reveal')cue('flip');
- else if(a==='cover')cue('cover');
+ if(a==='reveal'||a==='showReview')cue('flip');
+ else if(a==='cover'||a==='hideReview')cue('cover');
  else if(a==='start'||a==='again')cue('start');
  else if(!['sound','togglefx','togglemusic','audition','begin','next','voting','cast','advance','submitGuess','passGuess','settle','commitChallenge'].includes(a))cue('tap');
  if(/^(n|spy|blank)[+-]$/.test(a)){
@@ -871,6 +976,7 @@ document.addEventListener('click',async e=>{
  if(e.detail===0&&!replace.disabled)replace.focus();
  return;
  }
+ if(/^seat[0-9]+$/.test(a)){selectReview(Number(a.slice(4)));return}
  if(a==='filter'){draftMode=el.dataset.mode;updatePicker();return}
  if(a==='choose'){
  draft=el.dataset.name;updatePicker();
@@ -879,6 +985,7 @@ document.addEventListener('click',async e=>{
  return;
  }
  if(a.startsWith('pick')){
+ if(g?.phase!=='vote'||!revealed||(a==='pick-1'&&g.allowAbstain===false))return;
  selected=Number(a.slice(4));app.querySelectorAll('.person').forEach(b=>b.classList.toggle('selected',b===el));app.querySelector('[data-do="cast"]').disabled=false;return;
  }
  switch(a){
@@ -898,11 +1005,20 @@ document.addEventListener('click',async e=>{
  c.custom=w;
  }else c.custom=['',''];
  c.deck=draft;c.mode=gDeckCustom()?L("全部","All"):draftMode;modal.close();modal.innerHTML='';save();home();break;
- case 'close':modal.close();break;
+ case 'review':reviewSeats();break;
+ case 'showReview':showReview();break;
+ case 'hideReview':hideReview();break;
+ case 'close':if(reviewSeat!==null)hideReview();else modal.close();break;
+ case 'abstainSetting':
+  if(g)break;
+  c.allowAbstain=!c.allowAbstain;
+  el.setAttribute('aria-checked',String(c.allowAbstain));
+  try{localStorage.setItem('spy-allow-abstain',String(c.allowAbstain))}catch{}
+  save();break;
  case 'start':start();break;
  case 'reveal':revealed=true;render();break;
  case 'cover':if(++g.turn===c.n)g.phase='ready';next();break;
- case 'begin':speak(g);next();break;
+ case 'begin':if(g?.phase==='ready'&&!modal.open){clearReview();speak(g);next()}break;
  case 'timer':toggleTimer();break;
  case 'reset':startClock();break;
  case 'next':if(++g.turn>=g.order.length)vote(g);next();break;
@@ -917,11 +1033,11 @@ document.addEventListener('click',async e=>{
   break;
  }
  case 'cast':if(selected!==null){cast(g,selected);next()}break;
- case 'advance':advance(g);next();break;
+ case 'advance':if(g?.phase==='count'){advance(g);next()}break;
  case 'submitGuess':if(!normalized($('#answer').value)){$('.err').textContent=L("请先输入你的答案。","Enter your answer first.");return}guess(g,$('#answer').value);next();break;
  case 'giveUp':popup(L("放弃猜词？","Skip your guess?"),L("<p>放弃后你将失去本局的猜词机会。</p>","<p>You’ll lose your only chance to guess this game.</p>")+actions(primary('passGuess',L("确认放弃","Skip guess")),secondary('close',L("继续猜词","Keep guessing"))));break;
  case 'passGuess':guess(g,'');next();break;
- case 'settle':settle(g);next();break;
+ case 'settle':if(g?.phase==='miss'){settle(g);next()}break;
  case 'log':log();break;
  case 'again':if(gDeckCustom()){g=null;c.custom=['',''];c.deck=L("综合随机","Shuffle");next();deck();modal.querySelector(L("[data-name=\"自定义\"]","[data-name=\"Custom\"]")).click()}else start();break;
  case 'exit':if(g.phase!=='end'){hide();popup(L("要结束本局吗？","End this game?"),L("<p>当前进度将被清除，玩家和人数设置会保留。</p>","<p>Game progress will be lost. Player names and counts will be kept.</p>")+actions(primary('home',L("结束并返回设置","End game")),secondary('close',L("继续游戏","Keep playing"))));break}

@@ -8,7 +8,11 @@
 
 你拿到的是「豆浆」。旁边的人说“我每天早餐都会喝”。他跟你拿到的一样，还是拿到了「牛奶」？
 
-第一次玩，推荐 **6 人、1 名卧底、0 名白板、综合随机**。轮流看词、给线索，再匿名投票找出卧底。怀疑自己是卧底？投票前可以挑战猜词，猜中平民词就能为卧底阵营赢下整局。完整规则见游戏首页的「玩法说明」。
+第一次玩，推荐 **6 人、1 名卧底、0 名白板、综合随机**。轮流看词、给线索，再匿名投票找出卧底。完整规则见游戏首页的「玩法说明」。
+
+- **允许弃票** 可在开局前关闭。设置会保留到下次，普通投票、补投和加赛都适用。
+- **忘了词？** 全员看完牌后，点「再看一次手牌」，选自己的座号并确认。看完立即盖牌，或等 8 秒自动隐藏。开始发言后复看入口关闭。
+- **猜还是投？** 卧底猜中平民词，全队立即获胜。卧底猜错或平民提交答案都会出局。如果胜负未定，其他人继续投票。仅投给猜词出局者的玩家需要补投。最后公布得票数，同时列出猜词出局和投票出局的玩家。平票按原规则加赛。
 
 ## 欢迎扩充词库
 
@@ -28,7 +32,11 @@ The game is hosted on **Cloudflare Workers**. [Open the game](https://who-is-spy
 
 Your word is **pancakes**. The next player says, “I drown mine in maple syrup.” Do they have the same word, or did they get **waffles**?
 
-For your first game, try **6 players, 1 spy, 0 blanks, Shuffle**. Check your card in private, take turns giving clues, then vote in secret. Think you might be a spy? Guess the civilian word instead of voting. Get it right as a spy and your whole team wins. Tap **How to play** for the full rules.
+For your first game, try **6 players, 1 spy, 0 blanks, Shuffle**. Check your card in private, take turns giving clues, then vote in secret. Tap **How to play** for the full rules.
+
+- **Allow abstaining** can be switched off before the game. The setting is remembered and applies to regular votes, replacement votes and runoffs.
+- **Forgot your word?** After everyone has seen their card, tap **Check my card** and confirm your seat. Hide the card yourself or wait eight seconds. Cards lock when clues begin.
+- **Guess or vote?** A spy who guesses the civilian word wins for the team. A spy who misses or any civilian who guesses is out. Unless that decides the game, voting continues. Only players who voted for someone eliminated by a guess need to vote again. The results show vote totals and both kinds of elimination. Ties go to a runoff.
 
 ## Suggest a word pair
 

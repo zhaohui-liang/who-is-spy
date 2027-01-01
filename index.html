@@ -286,6 +286,49 @@ html:lang(en) .compatBox{line-height:1.35}
  html:lang(en) .channel h3 svg{display:none}
 }
 
+/* Private review and anonymous round summary */
+.centered{text-align:center}
+.privateReview h2,.privateReview b,.pending{overflow-wrap:anywhere}
+.privateReview h2{margin-bottom:10px}
+.privateReview .avatar{margin-top:5px}
+.reviewLine{height:5px;background:var(--blue);transform-origin:left;margin:15px 0 6px;border-radius:4px;animation:reviewTime 8s linear forwards}
+@keyframes reviewTime{to{transform:scaleX(0)}}
+@media(prefers-reduced-motion:reduce){.reviewLine{display:none}}
+.pending{font-weight:750;background:#fff1d6;border-radius:14px;margin:0 0 14px;padding:9px 12px;font-size:.94rem}
+.outList{display:grid;gap:9px;margin-top:16px}
+.outCard,.tallyRow{display:flex;align-items:center;gap:10px;text-align:left}
+.outCard{border:2px solid var(--ink);border-radius:14px;padding:12px;background:#ffecae;justify-content:space-between}
+.outCard.byGuess{background:#ffdce2}
+.outCard.correct{background:#b5eed5}
+.outCard b,.tallyRow b{min-width:0;overflow-wrap:anywhere}
+.outCard span{flex-shrink:0;font-size:.84rem;font-weight:800;border-radius:20px;padding:4px 9px;background:var(--paper)}
+.tally{background:#f1f2ff;border-radius:16px;margin:18px 0 4px;padding:13px 16px}
+.tally .between{margin-bottom:8px;padding-bottom:9px;border-bottom:1px solid #ccd2e5;text-align:left}
+.tally small{flex-shrink:0;font-weight:650}
+.tallyRow{font-size:.94rem;padding:7px 0;display:grid;grid-template-columns:minmax(0,1.65fr) minmax(36px,1fr) 4.5em}
+.tallyRow strong{text-align:right;font-variant-numeric:tabular-nums}
+.tallyRow .track{background:#d8dcf4;height:9px;border-radius:10px;overflow:hidden}
+.tallyRow .track i{display:block;height:100%;border-radius:10px;background:#7894ed}
+.topVote .track i{background:#3559ed}
+.topVote strong{color:#2342b3}
+.abstained{border-top:1px dashed #bbc2d8;margin-top:6px;padding-top:10px;color:var(--muted)}
+.abstained .track i{background:#9398ab}
+@media(max-width:400px){.tally{padding:11px}.outCard{padding:9px}.tallyRow{gap:7px;font-size:14px}.outCard span{font-size:12px}}
+.votingPref .switch{flex-shrink:0;margin-right:2px}
+.votingPref .switch::before{transition:transform .16s}
+.home .row{height:clamp(60px,8vh,74px)}
+@media(max-width:790px){
+ .home .row{height:clamp(54px,7.4svh,67px)}
+ .hero{width:clamp(185px,min(71vw,31svh),315px)}
+}
+@media(max-height:735px) and (max-width:790px){
+ .hero{width:min(58vw,26svh)}
+ .home .row{height:52px}
+}
+@media(max-width:355px){
+ html:lang(en) .votingPref .label{font-size:14px;gap:4px}
+ .votingPref .label svg{width:29px}
+}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='9' fill='%23ffda32'/%3E%3Cpath d='M3 14Q20 9 37 14Q35 34 20 25Q5 34 3 14'/%3E%3Cpath fill='white' d='M8 17L17 20Q10 26 8 17M32 17L23 20Q30 26 32 17'/%3E%3C/svg%3E">
 </head>
@@ -295,6 +338,6 @@ html:lang(en) .compatBox{line-height:1.35}
 <main id="app"></main>
 <dialog id="modal" aria-labelledby="heading"></dialog>
 <div id="toast" role="status"></div>
-<script src="./party-v3.js?v=5.0"></script>
+<script src="./party-v3.js?v=6.0"></script>
 </body>
 </html>
